@@ -2,7 +2,7 @@
 chcp 65001 > nul
 setlocal EnableDelayedExpansion
 
-set "APP_VER=2.0.0b1"
+set "APP_VER=2.0.0b2"
 set "APP_NAME=Secret prozhenka !APP_VER!"
 title !APP_NAME!
 
@@ -41,7 +41,6 @@ cls
 set "menu_choice="
 set "CURRENT_STRATEGY=!M_RED!Отключена!M_RESET!"
 
-:: Стало
 sc query "zapret" 2>nul | findstr /i "RUNNING" >nul
 if !errorlevel!==0 (
     tasklist /FI "IMAGENAME eq winws2.exe" /NH 2>nul | find /I "winws2.exe" >nul
@@ -105,19 +104,19 @@ echo.
 set "has_anything=0"
 sc query "!SRVCNAME!" >nul 2>&1 && set "has_anything=1"
 sc query "WinDivert" >nul 2>&1 && set "has_anything=1"
+sc query "WinDivert14" >nul 2>&1 && set "has_anything=1"
 tasklist /NH 2>nul | findstr /I /L /C:"winws.exe" /C:"winws2.exe" >nul && set "has_anything=1"
 
 if !has_anything!==0 (
     echo !M_GREEN!Компоненты обхода отсутствуют в системе, удаление не требуется.!M_RESET!
-    goto :remove_end
+    goto :remove_clean_env
 )
 
-:: 1/3. Остановка службы zapret
 sc query "!SRVCNAME!" >nul 2>&1
 if !errorlevel!==0 (
     echo !M_YELLOW![1/3] Останавливаем службу !SRVCNAME!...!M_RESET!
     net stop "!SRVCNAME!" >nul 2>&1
-    timeout /t 1 >nul 2>&1
+    timeout /t 1 /nobreak >nul 2>&1
     sc delete "!SRVCNAME!" >nul 2>&1
     echo !M_GREEN! Служба !SRVCNAME! успешно удалена.!M_RESET!
 ) else (
@@ -125,36 +124,39 @@ if !errorlevel!==0 (
 )
 echo.
 
-:: 2/3. Проверка и закрытие процессов winws / winws2
 echo !M_YELLOW![2/3] Закрываем активные процессы winws.exe / winws2.exe...!M_RESET!
 tasklist /NH 2>nul | findstr /I /L /C:"winws.exe" /C:"winws2.exe" >nul
 if !errorlevel!==0 (
     taskkill /IM winws.exe /IM winws2.exe /F >nul 2>&1
+    timeout /t 1 /nobreak >nul 2>&1
     echo !M_GREEN! Все процессы обхода успешно закрыты.!M_RESET!
 ) else (
     echo Процессы winws.exe и winws2.exe отсутствуют в системе.
 )
 echo.
 
-:: 3/3. Удаление драйвера WinDivert
-sc query "WinDivert" >nul 2>&1
-if !errorlevel!==0 (
-    echo !M_YELLOW![3/3] Останавливаем драйвер WinDivert...!M_RESET!
-    net stop "WinDivert" >nul 2>&1
-    timeout /t 1 >nul 2>&1
-    sc delete "WinDivert" >nul 2>&1
-    echo !M_GREEN! Драйвер WinDivert успешно удален.!M_RESET!
-) else (
-    echo [3/3] Драйвер WinDivert не был запущен.
+set "drv_found=0"
+for %%D in (WinDivert WinDivert14) do (
+    sc query "%%D" >nul 2>&1
+    if !errorlevel!==0 (
+        set "drv_found=1"
+        echo !M_YELLOW![3/3] Останавливаем драйвер %%D...!M_RESET!
+        net stop "%%D" >nul 2>&1
+        timeout /t 1 /nobreak >nul 2>&1
+        sc delete "%%D" >nul 2>&1
+        echo !M_GREEN! Драйвер %%D успешно удален.!M_RESET!
+    )
 )
-net stop "WinDivert14" >nul 2>&1
-sc delete "WinDivert14" >nul 2>&1
+if !drv_found!==0 (
+    echo [3/3] Драйверы WinDivert не были запущены.
+)
 
 echo.
 echo !M_GREEN!===================================================!M_RESET!
 echo !M_GREEN! Все службы и процессы очищены!M_RESET!
 echo !M_GREEN!===================================================!M_RESET!
 
+:remove_clean_env
 REG DELETE "HKCU\Environment" /V ZAPRET_ACTIVE_VAR /F >nul 2>&1
 set "ZAPRET_ACTIVE_VAR="
 
@@ -164,7 +166,7 @@ echo Нажмите любую клавишу для возврата в гла�
 pause > nul
 goto :menu1
 
-:: Сервисная команда 8: Диагностика (стало — без powershell)
+:: Сервисная команда 8: Диагностика
 :diagnostics
 cls
 echo ===================================================
@@ -283,6 +285,67 @@ echo Нажмите любую клавишу для возврата в гла�
 pause > nul
 goto :menu1
 
+:: Сервисная команда 7: Проверка состояния
+:check_services
+cls
+set "SRVCNAME=zapret"
+echo ===================================================
+echo Проверка состояния компонентов обхода...
+echo ===================================================
+echo.
+
+:: 1. Проверка службы zapret
+sc query "!SRVCNAME!" 2>nul | findstr /I "STATE" | findstr /I "RUNNING" >nul
+if !errorlevel!==0 (
+    echo [1/3] Служба !SRVCNAME!: !M_GREEN!АКТИВНА!M_RESET!
+) else (
+    sc query "!SRVCNAME!" >nul 2>&1
+    if !errorlevel!==0 (
+        echo [1/3] Служба !SRVCNAME!: !M_YELLOW!УСТАНОВЛЕНА, НО ОСТАНОВЛЕНА!M_RESET!
+    ) else (
+        echo [1/3] Служба !SRVCNAME!: не установлена
+    )
+)
+
+:: 2. Проверка процессов winws / winws2
+set "proc_found=0"
+for %%P in (winws.exe winws2.exe) do (
+    tasklist /NH /FI "IMAGENAME eq %%P" 2>nul | findstr /I "%%P" >nul
+    if !errorlevel!==0 (
+        set "proc_found=1"
+        echo [2/3] Процесс %%P: !M_GREEN!ЗАПУЩЕН!M_RESET!
+    )
+)
+if !proc_found!==0 (
+    echo [2/3] Процессы winws.exe и winws2.exe: не запущены
+)
+
+:: 3. Проверка драйверов WinDivert и WinDivert14
+set "drv_found=0"
+for %%D in (WinDivert WinDivert14) do (
+    sc query "%%D" 2>nul | findstr /I "STATE" | findstr /I "RUNNING" >nul
+    if !errorlevel!==0 (
+        set "drv_found=1"
+        echo [3/3] Драйвер %%D: !M_GREEN!ЗАГРУЖЕН!M_RESET!
+    ) else (
+        sc query "%%D" >nul 2>&1
+        if !errorlevel!==0 (
+            set "drv_found=1"
+            echo [3/3] Драйвер %%D: !M_YELLOW!зарегистрирован, но остановлен!M_RESET!
+        )
+    )
+)
+if !drv_found!==0 (
+    echo [3/3] Драйверы WinDivert: не загружены
+)
+
+echo.
+echo ===================================================
+echo.
+echo Нажмите любую клавишу для возврата в главное меню...
+pause > nul
+goto :menu1
+
 :: Сервисная команда 6: Очистка кэша Discord
 :clear_discord
 cls
@@ -332,7 +395,7 @@ echo Нажмите любую клавишу для возврата в гла�
 pause > nul
 goto :menu1
 
-:: Стратегия 5 — ALT14 (winws2)
+:: Стратегия 5
 :5
 set "VAR_NUM=5"
 set "BIN=%~dp0bin"
@@ -406,7 +469,7 @@ set ARGS=--wf-tcp-out=80,443,2053,2083,2087,2096,8443 --wf-udp-out=443,19294-193
 --lua-desync=hostfakesplit:host=ozon.ru:tcp_ts=-600000:repeats=4
 goto :run_strategy
 
-:: Стратегия 4 — ALT4 (winws2)
+:: Стратегия 4
 :4
 set "VAR_NUM=4"
 set "BIN=%~dp0bin"
@@ -486,7 +549,7 @@ set ARGS=--wf-tcp-out=80,443,2053,2083,2087,2096,8443 --wf-udp-out=443,19294-193
 --lua-desync=multisplit:pos=1,midsld:seqovl=664:seqovl_pattern=tls_sferum
 goto :run_strategy
 
-:: Стратегия 3 — Simple Fake (стало — winws2)
+:: Стратегия 3
 :3
 set "VAR_NUM=3"
 set "BIN=%~dp0bin"
@@ -554,7 +617,7 @@ set ARGS=--wf-tcp-out=80,443,2053,2083,2087,2096,8443 --wf-udp-out=443,19294-193
 --lua-desync=fake:blob=tls_sferum:repeats=6:tcp_ts=-600000
 goto :run_strategy
 
-:: Стратегия 2 — ALT9 (winws2)
+:: Стратегия 2
 :2
 set "VAR_NUM=2"
 set "BIN=%~dp0bin"
@@ -628,7 +691,7 @@ set ARGS=--wf-tcp-out=80,443,2053,2083,2087,2096,8443 --wf-udp-out=443,19294-193
 --lua-desync=hostfakesplit:host=ozon.ru:tcp_ts=-600000:repeats=4
 goto :run_strategy
 
-:: Стратегия 1 — ALT13 (winws2)
+:: Стратегия 1
 :1
 set "VAR_NUM=1"
 set "BIN=%~dp0bin"
